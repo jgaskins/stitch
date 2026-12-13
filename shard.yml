@@ -12,6 +12,8 @@ dependencies:
   db:
     github: crystal-lang/crystal-db
     version: ">= 0.13.1"
+  dotenv:
+    github: gdotdesign/cr-dotenv
 
 development_dependencies:
   sqlite3:
