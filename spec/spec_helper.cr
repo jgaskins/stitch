@@ -226,8 +226,28 @@ struct TagQuery < Stitch::QueryBuilder(Tag)
     )
   end
 
-  def with_name(name : String)
+  def with_name(name : String | Array(String))
     where(name: name)
+  end
+
+  def with_id_and_name(id : Array(Int64), name : String)
+    where(id: id, name: name)
+  end
+
+  def with_id_or_name(id : Array(Int64), name : Array(String))
+    where { |tag| tag.id.in?(id) | tag.name.in?(name) }
+  end
+
+  def find_by_name(name : Array(String))
+    find(name: name)
+  end
+
+  def rename!(name : String)
+    update!(name: name)
+  end
+
+  def remove
+    delete
   end
 
   def record_count_for_tags

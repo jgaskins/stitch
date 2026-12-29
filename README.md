@@ -146,6 +146,7 @@ If you're familiar with ActiveRecord, these are very similar to scopes. Stitch r
 Here are a few methods provided by `Stitch::QueryBuilder`:
 
 - `where(name: "Jamie")`
+- `where(name: ["Jamie", "Alex"])`: matches any of the values
 - `where { |user| user.created_at < timestamp }`
 - `inner_join("groups", as: "g", on: "users.group_id = g.id")`
 - `order_by(created_at: "DESC")`

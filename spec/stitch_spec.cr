@@ -65,6 +65,40 @@ describe Stitch do
         results.size.should eq 1
         results.first.body.should eq "body1"
       end
+
+      describe "with arrays" do
+        it "matches any of the values" do
+          %w[a b c].each { |name| TagQuery.new.create name }
+
+          TagQuery.new.with_name(%w[a c nope]).map(&.name).should eq %w[a c]
+          TagQuery.new.with_name("b").map(&.name).should eq %w[b]
+        end
+
+        it "matches nothing when the array is empty" do
+          TagQuery.new.create "a"
+
+          TagQuery.new.with_name([] of String).to_a.should be_empty
+          TagQuery.new.with_name([] of String).any?.should be_false
+        end
+
+        it "keeps arguments in order when combined with other clauses" do
+          a, b, c = %w[a b c].map { |name| TagQuery.new.create name }
+
+          TagQuery.new.with_id_and_name([a.id, b.id], "b").to_a.should eq [b]
+          TagQuery.new.with_name(%w[a b]).with_id_and_name([b.id, c.id], "b").first(1).to_a.should eq [b]
+          TagQuery.new.with_name(%w[b c]).with_id_or_name([a.id, b.id], %w[a]).to_a.should eq [b]
+          (TagQuery.new.with_name(%w[a b]) & TagQuery.new.with_name(%w[b c])).to_a.should eq [b]
+        end
+
+        it "works with find, update!, and delete" do
+          %w[a b c].each { |name| TagQuery.new.create name }
+
+          TagQuery.new.find_by_name(%w[nope b]).try(&.name).should eq "b"
+          TagQuery.new.with_name(%w[nope a]).rename!("z").should eq 1
+          TagQuery.new.with_name(%w[b c]).remove
+          TagQuery.new.map(&.name).should eq %w[z]
+        end
+      end
     end
 
     describe "where (block)" do

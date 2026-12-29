@@ -208,13 +208,16 @@ module Stitch
     end
 
     # :doc:
-    protected def where(**params : Value) : self
+    protected def where(**params : Value | Array) : self
       where_clause = nil
       args = Array(Value).new(initial_capacity: params.size)
       params.each do |key, value|
         case value
         when Nil
           new_clause = QueryExpression.new(key.to_s, "IS", "NULL", [] of Value)
+        when Array
+          new_clause = QueryValue.new(key.to_s, 0).in?(value)
+          args.concat new_clause.values
         else
           args << value.as(Value)
           new_clause = QueryExpression.new(key.to_s, "=", "?", [value.as(Value)])
