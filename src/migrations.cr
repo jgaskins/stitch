@@ -1,108 +1,60 @@
-require "option_parser"
-require "db"
 require "dotenv"
+require "./migration_runner"
+
+USAGE = <<-TEXT
+  Usage: stitch-migration COMMAND [NAME]
+
+  Commands:
+    g NAME            Generate a migration
+    run [NAME]        Run the named migration (default: all pending)
+    rollback [NAME]   Roll back the named migration (default: most recent)
+    redo [NAME]       Roll back and rerun the named migration (default: most recent)
+
+  The database is specified by the DATABASE_URL environment variable.
+  TEXT
+
 Dotenv.load?
 
-migrations = Stitch::MigrationRunner.new(DB.open(ENV["DATABASE_URL"]))
-
-OptionParser.parse do |parser|
-  parser.on "run", "Run pending migrations" do
-    migrations.command = :run
-  end
-
-  parser.on "rollback", "Roll back the most recent migration" do
-    migrations.command = :rollback
-  end
-
-  parser.on "redo", "Redo the most recent migration" do
-    migrations.command = :redo
-  end
+formatter = Log::Formatter.new { |entry, io| io << entry.message.rstrip }
+Log.setup do |c|
+  backend = Log::IOBackend.new(formatter: formatter, dispatcher: :sync)
+  c.bind "migrations", :info, backend
+  c.bind "sql", :info, backend
 end
 
-migrations.call
+command = ARGV[0]?
+name = ARGV[1]?
 
-module Stitch
-  class MigrationRunner
-    getter db : DB::Database
-    property command : Command = :unknown
+if command.in?("-h", "--help", "help")
+  puts USAGE
+  exit
+end
 
-    def initialize(@db = Config.db)
-      db.exec <<-SQL
-      CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)
-    SQL
-    end
+abort USAGE if ARGV.size > 2 || !command.in?("g", "run", "rollback", "redo")
 
-    def call
-      case command
-      in .run?      then run
-      in .rollback? then rollback
-      in .redo?     then redo
-      in .unknown?  then unknown
-      end
-    end
+if command == "g"
+  abort USAGE unless name
+  unless name.matches? /\A\w[\w-]*\z/
+    abort "Migration names can only contain letters, numbers, underscores, and dashes"
+  end
+  puts "Generated #{Stitch::Migration.generate(name)}"
+  exit
+end
 
-    def redo
-      rollback
-      run
-    end
+url = ENV["DATABASE_URL"]? || abort "DATABASE_URL must be set"
 
-    def run
-      count = 0
-      Dir["db/migrations/*"].each do |dir|
-        migration = dir.lchop("db/migrations/")
-        next if completed_migrations.includes? migration
+begin
+  DB.open url do |db|
+    migrations = Stitch::MigrationRunner.new(db)
 
-        puts "-- Running #{migration}"
-        sql = File.read("#{dir}/up.sql")
-        puts sql
-        db.exec sql
-        puts "-- Done"
-        db.exec "INSERT INTO schema_migrations (name) VALUES (?)", migration
-        puts
-        count += 1
-      end
-
-      if count == 0
-        puts "Migrations up to date."
-      end
-    end
-
-    def rollback
-      unless migration = completed_migrations.to_a.sort.last?
-        puts "No migration to roll back"
-        exit 1
-      end
-      dir = "db/migrations/#{migration}"
-
-      puts "-- Rolling back #{migration}"
-      sql = File.read("#{dir}/down.sql")
-      puts sql
-      db.exec sql
-      puts "-- Done"
-      db.exec "DELETE FROM schema_migrations WHERE name = ?", migration
-      @completed_migrations = nil
-    end
-
-    def unknown
-      puts "Must supply a command:"
-      Command.each do |value|
-        puts "- #{value.to_s.underscore}" unless value.unknown?
-      end
-    end
-
-    getter completed_migrations : Set(String) do
-      db.query_all(<<-SQL, as: String).to_set
-      SELECT name
-      FROM schema_migrations
-      ORDER BY name
-    SQL
-    end
-
-    enum Command
-      Run
-      Rollback
-      Redo
-      Unknown
+    case command
+    when "run"      then name ? migrations.run(name) : migrations.run
+    when "rollback" then migrations.rollback name
+    when "redo"     then migrations.redo name
     end
   end
+rescue ex : Stitch::Error | SQLite3::Exception
+  abort "Error: #{ex.message}"
+rescue DB::ConnectionRefused
+  abort "Error: could not open the database specified by DATABASE_URL"
 end

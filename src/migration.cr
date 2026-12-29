@@ -1,35 +1,66 @@
 require "log"
 require "benchmark"
+require "sqlite3"
+require "./config"
 
 module Stitch
   class Migration
     QueryLog  = ::Log.for("sql")
     ENV_MATCH = /\$(\w+)/
 
-    getter name, added_at
-    setter up = ""
-    setter down = ""
+    getter name : String
+    getter added_at : Time?
+    setter up : String
+    setter down : String
 
-    def initialize(@name : String, @added_at : Time)
+    def initialize(@name, @added_at = nil, @up = "", @down = "")
     end
 
-    def initialize(@name : String, @added_at : Time, @up : String, @down : String)
+    # Creates a timestamped directory containing `up.sql` and `down.sql`,
+    # returning its path.
+    def self.generate(name : String, dir : String = "db/migrations") : String
+      path = File.join(dir, "#{Time.utc.to_s("%Y_%m_%d_%H_%M_%S_%9N")}-#{name}")
+      Dir.mkdir_p path
+      File.write File.join(path, "up.sql"), <<-SQL
+        CREATE TABLE foo(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          -- other attributes can go here
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        SQL
+      File.write File.join(path, "down.sql"), "DROP TABLE foo;\n"
+      path
     end
 
-    def execute(sql : String, *args, **kwargs)
+    # Runs every statement in `sql` on a single connection, stopping at the
+    # first one that fails.
+    def execute(sql : String, db : DB::Database = CONFIG.write_db) : Nil
       QueryLog.info { sql }
       measurement = Benchmark.measure do
-        CONFIG.write_db.exec sql, *args, **kwargs
+        db.using_connection do |connection|
+          # `DB::Database#exec` only prepares the first statement and silently
+          # discards the rest, so we have to use SQLite's own multi-statement API.
+          sqlite = connection.as(SQLite3::Connection)
+          unless LibSQLite3.exec(sqlite, sql, nil, nil, nil) == 0
+            error = SQLite3::Exception.new(sqlite)
+            # If the SQL opened a transaction, don't return the connection to the
+            # pool with it still open. This is a no-op when there isn't one.
+            LibSQLite3.exec(sqlite, "ROLLBACK", nil, nil, nil)
+            raise error
+          end
+        end
       end
       QueryLog.info { "-- #{measurement.real.humanize}s" }
     end
 
-    def up(env = ENV)
-      execute up_sql(env)
+    def up(env = ENV, db : DB::Database = CONFIG.write_db)
+      execute up_sql(env), db
     end
 
-    def down(env = ENV)
-      execute down_sql(env)
+    def down(env = ENV, db : DB::Database = CONFIG.write_db)
+      execute down_sql(env), db
     end
 
     def up_sql(env)

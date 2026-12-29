@@ -58,9 +58,13 @@ and in our `down.sql` file:
 DROP TABLE users
 ```
 
-**Note:** You can only execute one statement per SQL file. Additional statements must be done inside a separate migration.
+Each file can contain multiple statements, separated by semicolons. They run in order, stopping at the first one that fails. They are not wrapped in a transaction automatically, so if you want them to be all-or-nothing, put `BEGIN;` and `COMMIT;` around them.
+
+Environment variables are interpolated into the SQL, so `$TABLE_PREFIX` will be replaced with the value of `ENV["TABLE_PREFIX"]`. If the variable is not set, the text is left as it is.
 
 ### Executing the migration
+
+Set the `DATABASE_URL` environment variable (or put it in a `.env` file) to tell the migration command which database to use, for example `sqlite3://./my_app.db`.
 
 Your `CreateUsers` migration can be executed with the following command:
 
@@ -77,6 +81,8 @@ You can roll back a specific migration by executing the following command:
 ```
 bin/stitch-migration rollback CreateUsers
 ```
+
+If you omit the name, the most recent migration is rolled back. To roll back a migration and immediately run it again, use `redo` instead of `rollback`.
 
 ## Models
 
