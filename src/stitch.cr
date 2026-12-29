@@ -58,10 +58,8 @@ module Stitch
     end
 
     def to_sql(query, where, values)
-      table_name = query.sql_table_name
-
       sql = String.build do |str|
-        str << "UPDATE " << table_name << ' '
+        str << "UPDATE " << query.sql_table_reference << ' '
         str << "SET "
         sqlize values, where, to: str
 
@@ -71,7 +69,7 @@ module Stitch
         end
 
         str << " RETURNING "
-        query.select_columns str
+        query.returning_columns str
       end
     end
 
@@ -96,9 +94,9 @@ module Stitch
     def initialize(@queryable : DB::Database | DB::Connection)
     end
 
-    def call(table_name : String, where : QueryExpression)
+    def call(table_reference : String, where : QueryExpression)
       sql = String.build do |str|
-        str << "DELETE FROM " << table_name
+        str << "DELETE FROM " << table_reference
         str << " WHERE "
         where.to_sql str
       end
@@ -108,7 +106,7 @@ module Stitch
         .rows_affected
     end
 
-    def call(table_name : String, where : Nil)
+    def call(table_reference : String, where : Nil)
       raise UnscopedDeleteOperation.new("Invoked a DeleteOperation with no WHERE clause. If this is intentional, use a TruncateOperation instead")
     end
 

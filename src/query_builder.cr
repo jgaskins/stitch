@@ -24,7 +24,7 @@ module Stitch
       end
 
       def model_table_mappings
-        { T => {{name}} }
+        { T => sql_table_alias }
       end
     end
 
@@ -385,7 +385,7 @@ module Stitch
     def none? : Bool
       sql = String.build do |str|
         str << "SELECT 1 AS one"
-        str << " FROM " << sql_table_name
+        str << " FROM " << sql_table_reference
 
         if join = join_clause
           join.each(&.to_sql(str))
@@ -477,7 +477,7 @@ module Stitch
     # :doc:
     protected def delete
       DeleteOperation.new(connection(CONFIG.write_db))
-        .call sql_table_name,
+        .call sql_table_reference,
           where: @where_clause
     end
 
@@ -497,6 +497,24 @@ module Stitch
         yield txn
       ensure
         @transaction = old_txn
+      end
+    end
+
+    protected def sql_table_reference : String
+      if sql_table_name == sql_table_alias
+        sql_table_name
+      else
+        "#{sql_table_name} AS #{sql_table_alias}"
+      end
+    end
+
+    # SQLite does this weird thing where it allows you to use the table alias in
+    # some places but `RETURNING` requires the table's government name.
+    protected def returning_columns(io : IO) : Nil
+      if sql_table_name == sql_table_alias
+        select_columns io
+      else
+        select_columns io, sql_table_name
       end
     end
 
@@ -610,10 +628,7 @@ module Stitch
       # SELECT columns
       yield str
 
-      str << " FROM " << sql_table_name
-      if sql_table_name != sql_table_alias
-        str << " AS " << sql_table_alias
-      end
+      str << " FROM " << sql_table_reference
 
       @join_clause.each do |join|
         join.to_sql str

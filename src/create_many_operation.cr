@@ -13,7 +13,7 @@ module Stitch
       params.each_value { |v| args << v.as(Value) }
       sql = generate_query query.sql_table_name, params, args,
         on_conflict: conflict_handler,
-        returning: ->(io : IO) { query.select_columns io }
+        returning: ->(io : IO) { query.returning_columns io }
 
       @queryable.query_one sql, args: args, as: T
     end
