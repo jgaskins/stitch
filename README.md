@@ -152,7 +152,10 @@ Here are a few methods provided by `Stitch::QueryBuilder`:
 - `limit(25)`
 - `scalar("count(*)", as: Int64)`
 - `insert(name: "Jamie", email: "jamie@example.com") : T`: returns the created record
-- `update(role: "admin") : T`: returns the updated models (allowing for immutable models)
+- `insert([{name: "Jamie"}, {name: "Alex"}]) : Array(T)`: creates multiple records with a single query and returns them
+- `insert!`: the same as `insert`, but without returning the records. Returns a `Bool` for a single record or the number of rows affected for multiple.
+- `update(role: "admin") : Array(T)`: returns the updated models (allowing for immutable models)
+- `update!(role: "admin") : Int64`: returns only the number of rows updated
 - `delete`
 
 Each one of these methods returns a new instance of the query builder. This lets you compose them in your query builder's methods and even makes your own methods composable. For example:

@@ -8,27 +8,36 @@ module Stitch
     def initialize(@queryable : DB::Database | DB::Connection)
     end
 
-    def call(query : QueryBuilder(T), params, on_conflict conflict_handler : ConflictHandler? = nil) : T
-      args = Array(Value).new
-      params.each_value { |v| args << v.as(Value) }
+    def call(query : QueryBuilder(T), params : Array(NamedTuple), on_conflict conflict_handler : ConflictHandler? = nil) : Array(T)
+      return [] of T if params.empty?
+
+      args = build_args(params)
       sql = generate_query query.sql_table_name, params, args,
         on_conflict: conflict_handler,
         returning: ->(io : IO) { query.returning_columns io }
 
-      @queryable.query_one sql, args: args, as: T
+      @queryable.query_all sql, args: args, as: T
     end
 
     def call!(query : QueryBuilder(T), params : Array(NamedTuple), on_conflict conflict_handler : ConflictHandler? = nil) : Int32
-      args = Array(Value).new
-      params.each do |param|
-        param.each_value { |v| args << v.as(Value) }
-      end
+      return 0 if params.empty?
+
+      args = build_args(params)
       sql = generate_query query.sql_table_name, params, args,
-        on_conflict: conflict_handler
+        on_conflict: conflict_handler,
+        returning: nil
 
       @queryable.exec(sql, args: args)
         .rows_affected
         .to_i32
+    end
+
+    private def build_args(params : Array(NamedTuple)) : Array(Value)
+      args = Array(Value).new
+      params.each do |param|
+        param.each_value { |v| args << v.as(Value) }
+      end
+      args
     end
 
     protected def generate_query(
@@ -36,6 +45,7 @@ module Stitch
       params : Array(NamedTuple),
       args,
       on_conflict conflict_handler : ConflictHandler?,
+      returning returning_clause,
     )
       String.build do |str|
         str << "INSERT INTO " << table_name << " ("
@@ -63,6 +73,10 @@ module Stitch
             end
           end
           conflict_handler.to_sql str, start_at: 1
+        end
+        if returning_clause
+          str << " RETURNING "
+          returning_clause.call str
         end
       end
     end

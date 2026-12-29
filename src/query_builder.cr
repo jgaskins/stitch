@@ -443,6 +443,13 @@ module Stitch
     end
 
     # :doc:
+    # Insert multiple records, returning them. If `on_conflict` skips any of the
+    # records, those aren't included.
+    protected def insert(records : Array(NamedTuple), on_conflict : ConflictHandler? = nil) : Array(T)
+      create_many_operation.call(self, records, on_conflict: on_conflict)
+    end
+
+    # Insert multiple records, returning how many rows were inserted or updated.
     protected def insert!(records : Array(NamedTuple), on_conflict : ConflictHandler? = nil) : Int32
       create_many_operation.call!(self, records, on_conflict: on_conflict)
     end
@@ -481,6 +488,42 @@ module Stitch
     protected def update(params : NamedTuple) : Array(T)
       UpdateOperation(T).new(connection(CONFIG.write_db))
         .call self,
+          set: params,
+          where: @where_clause
+    end
+
+    # :doc:
+    # Update all matching records, returning how many were updated. Use this
+    # instead of `update` when you don't need the updated records, since it avoids
+    # loading them all into memory.
+    protected def update!(**params) : Int64
+      update! params
+    end
+
+    # :doc:
+    # :ditto:
+    protected def update!(*expressions) : Int64
+      UpdateOperation(T).new(connection(CONFIG.write_db))
+        .call! self,
+          set: expressions.join(", "),
+          where: @where_clause
+    end
+
+    # :doc:
+    # :ditto:
+    protected def update!(set clause : String, args : Array) : Int64
+      UpdateOperation(T).new(connection(CONFIG.write_db))
+        .call! self,
+          set: clause,
+          args: args,
+          where: @where_clause
+    end
+
+    # :doc:
+    # :ditto:
+    protected def update!(params : NamedTuple) : Int64
+      UpdateOperation(T).new(connection(CONFIG.write_db))
+        .call! self,
           set: params,
           where: @where_clause
     end
