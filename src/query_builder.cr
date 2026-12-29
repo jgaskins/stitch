@@ -7,7 +7,8 @@ require "./create_operation"
 require "./create_many_operation"
 
 module Stitch
-  alias OrderBy = Hash(String, String)
+  # Expression => direction
+  alias OrderBy = Hash(QueryExpression, String)
 
   abstract struct QueryBuilder(T)
     include Enumerable(T)
@@ -89,7 +90,6 @@ module Stitch
     protected property limit_clause : Int32? = nil
     protected property offset_clause : Int32? = nil
     protected property transaction : ::DB::Transaction? = nil
-    protected property args : Array(Value) = Array(Value).new
 
     def first
       first? || raise UnexpectedEmptyResultSet.new("#{self} returned no results")
@@ -105,18 +105,18 @@ module Stitch
     end
 
     def each
-      args = build_query_args
+      sql, args = render
       ResultSetIterator(T).new(
         db: connection(CONFIG.read_db),
-        query: to_sql,
+        query: sql,
         args: args,
       )
     end
 
     def each(& : T ->)
-      args = build_query_args
+      sql, args = render
 
-      connection(Stitch::CONFIG.read_db).query_each to_sql, args: args do |rs|
+      connection(Stitch::CONFIG.read_db).query_each sql, args: args do |rs|
         {% begin %}
           {% if T < Tuple %}
             yield({ {% for type, index in T.type_vars %} rs.read({{type}}) {% if index < T.type_vars.size - 1 %},{% end %} {% end %} })
@@ -127,17 +127,6 @@ module Stitch
       end
     end
 
-    private def build_query_args : Array(Value)
-      args = @args.dup
-      if limit = limit_clause
-        args << limit.as(Value)
-      end
-      if offset = offset_clause
-        args << offset.as(Value)
-      end
-      args
-    end
-
     def merge(other : QueryBuilder) : self
       new = dup
       new.join_clause += other.join_clause
@@ -146,7 +135,6 @@ module Stitch
       else
         new.where_clause ||= other.where_clause
       end
-      new.args += other.args
       if (my_order = new.order_by_clause) && (their_order = other.order_by_clause)
         new.order_by_clause = my_order.merge(their_order)
       else
@@ -162,9 +150,7 @@ module Stitch
     end
 
     def to_sql : String
-      String.build do |str|
-        to_sql str
-      end
+      render[0]
     end
 
     def |(other : self) : CompoundQuery
@@ -183,12 +169,41 @@ module Stitch
       scalar "count(*)", as: Int64
     end
 
+    # Use this query inside of another one. It includes all of this query's
+    # clauses, but selects the given SQL expression instead of the model.
+    #
+    # ```
+    # struct UserQuery < Stitch::QueryBuilder(User)
+    #   table "users"
+    #
+    #   def members_of(group : Group)
+    #     where id: MembershipQuery.new.for(group).subquery("user_id")
+    #   end
+    # end
+    # ```
+    def subquery(select expression : String) : Subquery
+      args = [] of Value
+      sql = String.build do |str|
+        to_sql(str, args) { str << expression }
+      end
+      Subquery.new(sql, args)
+    end
+
+    # The SQL and bound values of a query to be used inside of another one. See
+    # `QueryBuilder#subquery`.
+    struct Subquery
+      getter to_sql : String
+      getter values : Array(Value)
+
+      def initialize(@to_sql, @values)
+      end
+    end
+
     # :doc:
     protected def find(**params) : T?
-      query = where(**params).limit(1)
-      args = query.args + [1] of Value
+      sql, args = where(**params).limit(1).render
 
-      connection(CONFIG.read_db).query_one? query.to_sql, args: args, as: T
+      connection(CONFIG.read_db).query_one? sql, args: args, as: T
     end
 
     # :doc:
@@ -208,19 +223,15 @@ module Stitch
     end
 
     # :doc:
-    protected def where(**params : Value | Array) : self
+    protected def where(**params : Value | Array | Subquery) : self
       where_clause = nil
-      args = Array(Value).new(initial_capacity: params.size)
       params.each do |key, value|
+        column = QueryValue.new(key.to_s)
         case value
-        when Nil
-          new_clause = QueryExpression.new(key.to_s, "IS", "NULL", [] of Value)
-        when Array
-          new_clause = QueryValue.new(key.to_s, 0).in?(value)
-          args.concat new_clause.values
+        when Array, Subquery
+          new_clause = column.in?(value)
         else
-          args << value.as(Value)
-          new_clause = QueryExpression.new(key.to_s, "=", "?", [value.as(Value)])
+          new_clause = column == value
         end
 
         if where_clause
@@ -230,71 +241,57 @@ module Stitch
         end
       end
 
-      if where_clause && (current_where_clause = @where_clause)
-        where_clause = current_where_clause & where_clause
-      end
-
-      new = dup
-      if where_clause
-        new.where_clause = where_clause
-        if @args.any?
-          new.args = @args + args
-        else
-          new.args = args
-        end
-      end
-      new
+      where_clause ? add_where(where_clause) : dup
     end
 
     # :doc:
     protected def where(table = sql_table_alias, &block : QueryRecord -> QueryExpression) : self
-      index = @args.size
-      where_clause = yield(QueryRecord.new(table) { index += 1 })
-      values = where_clause.values
-
-      if current_where_clause = @where_clause
-        where_clause = current_where_clause & where_clause
-      end
-
-      new = dup
-      new.where_clause = where_clause
-      new.args = @args + values
-      new
+      add_where yield(QueryRecord.new(table))
     end
 
     # :doc:
-    protected def where(lhs : String, comparator : String, rhs : String, values : Array(Value) = [] of Value) : self
-      where_clause = Stitch::QueryExpression.new(lhs, comparator, rhs, values)
-
-      if current_where_clause = @where_clause
-        where_clause = current_where_clause & where_clause
-      end
-
-      new = dup
-      new.where_clause = where_clause
-      if @args.any?
-        new.args = @args + values
-      else
-        new.args = values
-      end
-      new
+    protected def where(lhs : String, comparator : String, rhs : String, values : Array = [] of Value) : self
+      where "#{lhs} #{comparator} #{rhs}", values
     end
 
     # :doc:
-    protected def where(expression : String, values : Array(Value) = [] of Value) : self
-      where_clause = Stitch::QueryExpression.new(expression, values)
+    protected def where(expression : String, values : Array = [] of Value) : self
+      add_where QueryExpression.parse(expression, values)
+    end
 
+    # :doc:
+    # Match records for which the subquery returns any rows. This is mostly useful
+    # when the subquery refers to this query's table.
+    #
+    # ```
+    # struct GroupQuery < Stitch::QueryBuilder(Group)
+    #   table "groups"
+    #
+    #   def with_members
+    #     where_exists MembershipQuery.new
+    #       .where("memberships.group_id = groups.id")
+    #       .subquery("1")
+    #   end
+    # end
+    # ```
+    protected def where_exists(subquery : Subquery) : self
+      add_where QueryExpression.new("EXISTS (#{subquery.to_sql})", subquery.values)
+    end
+
+    # :doc:
+    # Match records whose columns are in the results of the given subqueries. This
+    # is the same as passing them to `where`.
+    protected def where_exists(**params : Subquery) : self
+      where **params
+    end
+
+    private def add_where(expression : QueryExpression) : self
       if current_where_clause = @where_clause
-        where_clause = current_where_clause & where_clause
+        expression = current_where_clause & expression
       end
 
       new = dup
-      new.where_clause = where_clause
-      if @args.any?
-        new.args = @args + values
-      else
-        new.args = values
-      end
+      new.where_clause = expression
       new
     end
 
@@ -325,7 +322,7 @@ module Stitch
     # :doc:
     protected def order_by(**params : String) : self
       order_by_clause = OrderBy.new(initial_capacity: params.size)
-      params.each { |key, value| order_by_clause[key.to_s] = value }
+      params.each { |key, value| order_by_clause[QueryExpression.new(key.to_s)] = value }
 
       if current_order_clause = @order_by_clause
         order_by_clause = current_order_clause.merge(order_by_clause)
@@ -337,8 +334,8 @@ module Stitch
     end
 
     # :doc:
-    protected def order_by(expression, direction) : self
-      order_by_clause = OrderBy{expression => direction}
+    protected def order_by(expression : String, direction : String | OrderByDirection, args : Array = [] of Value) : self
+      order_by_clause = OrderBy{QueryExpression.parse(expression, args) => direction.to_s}
 
       if current_order_clause = @order_by_clause
         order_by_clause = current_order_clause.merge(order_by_clause)
@@ -378,10 +375,9 @@ module Stitch
 
     # :doc:
     protected def scalar(select expression : String, as type : U.class) : U forall U
-      args = build_query_args
-
+      args = [] of Value
       sql = String.build do |str|
-        to_sql str do
+        to_sql str, args do
           expression.to_s str
         end
       end
@@ -397,6 +393,7 @@ module Stitch
     end
 
     def none? : Bool
+      args = [] of Value
       sql = String.build do |str|
         str << "SELECT 1 AS one"
         str << " FROM " << sql_table_reference
@@ -406,13 +403,14 @@ module Stitch
         end
 
         if where = where_clause
-          str << " WHERE " << where.to_sql
+          str << " WHERE "
+          where.to_sql str, args
         end
 
         str << " LIMIT 1"
       end
 
-      !connection(CONFIG.read_db).query_one? sql, args: @args, as: Int32
+      !connection(CONFIG.read_db).query_one? sql, args: args, as: Int32
     end
 
     # :doc:
@@ -630,12 +628,21 @@ module Stitch
       {% end %}
     end
 
-    # :doc:
-    protected def to_sql(io) : Nil
-      to_sql(io) { select_columns io }
+    # The SQL for this query and the values to bind to its placeholders
+    protected def render : {String, Array(Value)}
+      args = [] of Value
+      sql = String.build do |str|
+        to_sql str, args
+      end
+      {sql, args}
     end
 
-    private def to_sql(str, &) : Nil
+    # :doc:
+    protected def to_sql(io, args : Array(Value)) : Nil
+      to_sql(io, args) { select_columns io }
+    end
+
+    private def to_sql(str, args : Array(Value), &) : Nil
       str << "SELECT "
       if distinct?
         str << "DISTINCT "
@@ -652,13 +659,14 @@ module Stitch
 
       if where = @where_clause
         str << " WHERE "
-        where.to_sql str
+        where.to_sql str, args
       end
 
       if order = @order_by_clause
         str << " ORDER BY "
-        order.each_with_index(1) do |(key, direction), index|
-          str << key << ' ' << direction.upcase
+        order.each_with_index(1) do |(expression, direction), index|
+          expression.to_sql str, args
+          str << ' ' << direction.upcase
           if index < order.size
             str << ", "
           end
@@ -667,10 +675,12 @@ module Stitch
 
       if limit = @limit_clause
         str << " LIMIT ?"
+        args << limit
       end
 
       if offset = @offset_clause
         str << " OFFSET ?"
+        args << offset
       end
     end
 
@@ -723,12 +733,9 @@ module Stitch
       end
 
       def each(& : T ->)
-        args = @lhs.args + @rhs.args
-        if limit = @limit
-          args << limit.as(Value)
-        end
+        sql, args = render
 
-        @connection.query_each to_sql, args: args do |rs|
+        @connection.query_each sql, args: args do |rs|
           {% if T < Tuple %}
             yield({ {% for type, index in T.type_vars %} rs.read({{type}}) {% if index < T.type_vars.size - 1 %},{% end %} {% end %} })
           {% else %}
@@ -744,17 +751,21 @@ module Stitch
       end
 
       def to_sql
-        lhs = @lhs.to_sql
-        rhs = @rhs.to_sql
+        render[0]
+      end
 
-        String.build do |str|
-          str << lhs
+      private def render : {String, Array(Value)}
+        args = [] of Value
+        sql = String.build do |str|
+          @lhs.to_sql str, args
           str << ' ' << @combinator << ' '
-          str << rhs
-          if @limit
+          @rhs.to_sql str, args
+          if limit = @limit
             str << " LIMIT ?"
+            args << limit
           end
         end
+        {sql, args}
       end
     end
   end

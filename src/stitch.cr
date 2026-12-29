@@ -35,43 +35,26 @@ module Stitch
     def initialize(@queryable : DB::Database | DB::Connection)
     end
 
-    def call(query, set values : NamedTuple, where : QueryExpression? = nil) : Array(T)
-      @queryable.query_all to_sql(query, where, values, returning: true), args: build_args(values, where), as: T
-    end
-
-    def call(query, set values : String, args : Array(Value) = [] of Value, where : QueryExpression? = nil) : Array(T)
-      @queryable.query_all to_sql(query, where, values, returning: true), args: build_args(args, where), as: T
+    def call(query, set values, where : QueryExpression? = nil, args : Array = [] of Value) : Array(T)
+      sql, args = render(query, assignments(values, args), where, returning: true)
+      @queryable.query_all sql, args: args, as: T
     end
 
     # Returns the number of rows updated instead of the rows themselves
-    def call!(query, set values : NamedTuple, where : QueryExpression? = nil) : Int64
-      @queryable.exec(to_sql(query, where, values, returning: false), args: build_args(values, where)).rows_affected
+    def call!(query, set values, where : QueryExpression? = nil, args : Array = [] of Value) : Int64
+      sql, args = render(query, assignments(values, args), where, returning: false)
+      @queryable.exec(sql, args: args).rows_affected
     end
 
-    # :ditto:
-    def call!(query, set values : String, args : Array(Value) = [] of Value, where : QueryExpression? = nil) : Int64
-      @queryable.exec(to_sql(query, where, values, returning: false), args: build_args(args, where)).rows_affected
-    end
-
-    private def build_args(values : NamedTuple, where : QueryExpression?) : Array(Value)
-      args = Array(Value).new
-      values.each_value { |v| args << v.as(Value) }
-      build_args args, where
-    end
-
-    private def build_args(args : Array(Value), where : QueryExpression?) : Array(Value)
-      where ? args + where.values : args
-    end
-
-    def to_sql(query, where, values, *, returning : Bool = true)
-      String.build do |str|
-        str << "UPDATE " << query.sql_table_reference << ' '
-        str << "SET "
-        sqlize values, where, to: str
+    private def render(query, assignments : QueryExpression, where : QueryExpression?, *, returning : Bool) : {String, Array(Value)}
+      args = [] of Value
+      sql = String.build do |str|
+        str << "UPDATE " << query.sql_table_reference << " SET "
+        assignments.to_sql str, args
 
         if where
           str << " WHERE "
-          where.to_sql str
+          where.to_sql str, args
         end
 
         if returning
@@ -79,21 +62,23 @@ module Stitch
           query.returning_columns str
         end
       end
+      {sql, args}
     end
 
-    private def sqlize(values : NamedTuple, where, to io) : Nil
-      last_index = values.size
-      values.each_with_index(1) do |key, value, index|
-        key.to_s io
-        io << " = ?"
-        if index < last_index
-          io << ", "
+    private def assignments(values : NamedTuple, args) : QueryExpression
+      args = [] of Value
+      sql = String.build do |str|
+        values.each_with_index do |key, value, index|
+          str << ", " unless index.zero?
+          str << key << " = ?"
+          args << value.as(Value)
         end
       end
+      QueryExpression.new(sql, args)
     end
 
-    private def sqlize(values : String, where, to io) : Nil
-      io << values
+    private def assignments(values : String, args : Array) : QueryExpression
+      QueryExpression.parse(values, args)
     end
   end
 

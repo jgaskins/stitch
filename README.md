@@ -147,9 +147,13 @@ Here are a few methods provided by `Stitch::QueryBuilder`:
 
 - `where(name: "Jamie")`
 - `where(name: ["Jamie", "Alex"])`: matches any of the values
+- `where(group_id: groups.subquery("id"))`: matches any of the results of a subquery, where `groups` is another query builder
+- `where_exists(memberships.subquery("1"))`: matches if the subquery returns any rows
 - `where { |user| user.created_at < timestamp }`
+- `where("lower(name) = ?", ["jamie"])`: uses a raw SQL expression. Placeholders can also be numbered, like `$1`.
 - `inner_join("groups", as: "g", on: "users.group_id = g.id")`
 - `order_by(created_at: "DESC")`
+- `order_by("name = ?", :desc, ["Jamie"])`: sorts by a raw SQL expression
 - `limit(25)`
 - `scalar("count(*)", as: Int64)`
 - `insert(name: "Jamie", email: "jamie@example.com") : T`: returns the created record

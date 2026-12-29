@@ -4,9 +4,8 @@ require "./query_expression"
 module Stitch
   struct QueryValue
     getter value : String
-    getter index : Int32
 
-    def initialize(@value, @index)
+    def initialize(@value)
     end
 
     def ==(other : Value)
@@ -39,6 +38,16 @@ module Stitch
 
     def !=(other : Nil)
       QueryExpression.new(value, "IS NOT", "NULL", [] of Value)
+    end
+
+    def in?(subquery : QueryBuilder::Subquery)
+      QueryExpression.new(value, "IN", "(#{subquery.to_sql})", subquery.values)
+    end
+
+    # NOTE: As with any SQL `NOT IN`, this matches nothing if the subquery returns
+    # a `NULL`.
+    def not_in?(subquery : QueryBuilder::Subquery)
+      QueryExpression.new(value, "NOT IN", "(#{subquery.to_sql})", subquery.values)
     end
 
     def in?(array : Enumerable)
