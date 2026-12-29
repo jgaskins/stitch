@@ -23,12 +23,27 @@ module Stitch
         {{table_alias || name}}
       end
 
-      def model_table_mappings
-        { T => sql_table_alias }
+      def model_relations : Array(String)
+        [sql_table_alias]
       end
     end
 
+    # Query multiple models at once. The first model in `T` is read from the table
+    # called `name`, and each of the others from the join in the same position.
+    #
+    # ```
+    # struct CommentWithPostQuery < Stitch::QueryBuilder({Comment, Post})
+    #   from "comments", inner_join("posts", as: "p", on: "comments.post_id = p.id")
+    # end
+    # ```
+    #
+    # Joins that are only used for filtering need to go after the ones that
+    # correspond to models.
     macro from(name, *joins)
+      {% if T < Tuple && T.type_vars.size > joins.size + 1 %}
+        {% raise "#{@type} returns #{T.type_vars.size} models, so `from` needs at least #{T.type_vars.size - 1} joins, but it has #{joins.size}" %}
+      {% end %}
+
       def sql_table_name
         {{name}}
       end
@@ -37,18 +52,14 @@ module Stitch
         sql_table_name
       end
 
-      def model_table_mappings
-        {
-          {% for type_var, index in T.type_vars %}
-            {% if index == 0 %}
-              {{type_var}} => {{name}},
-            {% else %}
-              {% args = joins[index - 1].named_args %}
-
-              {{type_var}} => {{(args.find { |arg| arg.name == "as".id } || args.first).value}},
-            {% end %}
+      def model_relations : Array(String)
+        [
+          {{name}},
+          {% for join in joins %}
+            {% as_arg = join.named_args && join.named_args.find { |arg| arg.name == "as".id } %}
+            {{as_arg ? as_arg.value : (join.args[2] || join.args[0])}},
           {% end %}
-        }
+        ]
       end
 
       def self.new
@@ -518,73 +529,32 @@ module Stitch
       end
     end
 
-    protected def select_columns(io : IO) : Nil
-      {% if T < Tuple %}
-        {% for type, index in T.type_vars %}
-          select_columns_for_model {{type}}, io
-          {% if index < T.type_vars.size - 1 %}
-            io << ", "
-          {% end %}
-        {% end %}
-      {% else %}
-        select_columns_for_model T, io
-      {% end %}
-    end
-
-    protected def select_columns_for_model(model : U.class, io) : Nil forall U
-      model_table_mappings = self.model_table_mappings
-
-      {% begin %}
-        {%
-          ivars = U.instance_vars.reject do |ivar|
-            ann = ivar.annotation(::Stitch::Field) || ivar.annotation(::DB::Field)
-            ann && ann[:ignore]
-          end
-        %}
-
-        {% for ivar, index in ivars %}
-          {% ann = ivar.annotation(::Stitch::Field) || ivar.annotation(::DB::Field) %}
-
-            {% if ann && (key = ann[:key]) %}
-              io << model_table_mappings[model] << ".{{key.id}}"
-            {% elsif ann && ann[:select] %}
-              io << {{ann[:select]}} << " AS {{(ann[:as] || ivar).id}}"
-            {% else %}
-              io << model_table_mappings[model] << ".{{ivar.name}}"
-            {% end %}
-
-          {% if index < ivars.size - 1 %}
-            io << ", "
-          {% end %}
-        {% end %}
-      {% end %}
-    end
-
     # :doc:
     protected def select_columns
       String.build { |str| select_columns str }
     end
 
     # :doc:
-    protected def select_columns(relation_name : String? = nil)
-      relation_name ||= model_table_mappings[T]
+    protected def select_columns(relation_name : String?)
       String.build { |str| select_columns str, relation_name }
     end
 
-    protected def select_columns(io : IO, relation_name = model_table_mappings[T]) : Nil
+    # Columns are qualified with `relation_name` or, if that's `nil`, with the
+    # relation each model is read from.
+    protected def select_columns(io : IO, relation_name : String? = nil) : Nil
       {% if T < Tuple %}
         {% for type, index in T.type_vars %}
-          select_columns_for_model {{type}}, io, relation_name
+          select_columns_for_model {{type}}, io, relation_name || model_relations[{{index}}]
           {% if index < T.type_vars.size - 1 %}
             io << ", "
           {% end %}
         {% end %}
       {% else %}
-        select_columns_for_model T, io, relation_name
+        select_columns_for_model T, io, relation_name || model_relations[0]
       {% end %}
     end
 
-    protected def select_columns_for_model(model : U.class, io : IO, relation_name = model_table_mappings[model]) : Nil forall U
+    protected def select_columns_for_model(model : U.class, io : IO, relation_name : String) : Nil forall U
       {% begin %}
         {%
           ivars = U.instance_vars.reject do |ivar|

@@ -55,7 +55,7 @@ module Stitch
 
     delegate(
       sql_table_alias,
-      model_table_mappings,
+      model_relations,
       to: @delegate
     )
 
