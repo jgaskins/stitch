@@ -184,6 +184,29 @@ describe Stitch do
         results.size.should eq 2
         results.map(&.title).should eq ["B", "C"]
       end
+
+      it "skips results without a limit" do
+        %w[A B C].each { |title| PostQuery.new.create(title, "body") }
+        query = PostQuery.new.ordered_by_title.skip(1)
+
+        query.map(&.title).should eq ["B", "C"]
+        query.first.title.should eq "B"
+        query.at_most(1).map(&.title).should eq ["B"]
+      end
+
+      it "skips results without a limit in a subquery" do
+        a, b, c = PostQuery.new.create(%w[A B C].map { |title|
+          PostQuery::Template.new(title, "body")
+        })
+        CommentQuery.new.create([a, b, c].map { |post|
+          CommentQuery::Template.new(post, "body", "Alice")
+        })
+
+        CommentQuery.new
+          .for_posts(PostQuery.new.ordered_by_title.skip(1).subquery("id"))
+          .map(&.post_id)
+          .should eq [b.id, c.id]
+      end
     end
 
     describe "count / scalar" do
@@ -281,7 +304,7 @@ describe Stitch do
     describe "joins" do
       it "supports inner join" do
         post = PostQuery.new.create("Post", "body")
-        CommentQuery.new.create(post.id, "Great!", "Alice")
+        CommentQuery.new.create(post, "Great!", "Alice")
 
         results = CommentQuery.new.with_inner_join_on_posts.to_a
         results.size.should eq 1
@@ -290,7 +313,7 @@ describe Stitch do
 
       it "supports left join" do
         post = PostQuery.new.create("Post", "body")
-        CommentQuery.new.create(post.id, "Comment", "Bob")
+        CommentQuery.new.create(post, "Comment", "Bob")
 
         results = CommentQuery.new.with_left_join_on_posts.to_a
         results.size.should eq 1
@@ -298,10 +321,10 @@ describe Stitch do
 
       it "supports returning both sides of a join" do
         post = PostQuery.new.create("Post", "body")
-        comment = CommentQuery.new.create(post.id, "Comment", "Bob")
+        comment = CommentQuery.new.create(post, "Comment", "Bob")
 
         results = CommentQuery.new
-          .for_post(post.id)
+          .for_post(post)
           .include_post
           .to_a
         results.should eq [{comment, post}]
@@ -309,8 +332,8 @@ describe Stitch do
 
       it "supports set operations preserving the projected result type" do
         post = PostQuery.new.create("Post", "body")
-        alice = CommentQuery.new.create(post.id, "Alice comment", "Alice")
-        bob = CommentQuery.new.create(post.id, "Bob comment", "Bob")
+        alice = CommentQuery.new.create(post, "Alice comment", "Alice")
+        bob = CommentQuery.new.create(post, "Bob comment", "Bob")
 
         from_alice = CommentQuery.new.by_author("Alice").include_post
         from_bob = CommentQuery.new.by_author("Bob").include_post
@@ -336,10 +359,10 @@ describe Stitch do
     describe "argument order independence" do
       it "produces the same results regardless of where/limit/offset call order" do
         post = PostQuery.new.create("Post", "body")
-        5.times { |i| CommentQuery.new.create(post.id, "Comment #{i}", "Author") }
+        5.times { |i| CommentQuery.new.create(post, "Comment #{i}", "Author") }
 
-        where_first = CommentQuery.new.for_post(post.id).ordered_by_id.page(1, per_page: 2).to_a
-        where_last = CommentQuery.new.ordered_by_id.page(1, per_page: 2).for_post(post.id).to_a
+        where_first = CommentQuery.new.for_post(post).ordered_by_id.page(1, per_page: 2).to_a
+        where_last = CommentQuery.new.ordered_by_id.page(1, per_page: 2).for_post(post).to_a
 
         where_first.size.should eq 2
         where_last.size.should eq 2
@@ -347,10 +370,10 @@ describe Stitch do
       end
 
       it "generates the same SQL regardless of call order" do
-        post_id = 1_i64
+        post = PostQuery.new.create("", "")
 
-        where_first = CommentQuery.new.for_post(post_id).page(1, per_page: 2)
-        where_last = CommentQuery.new.page(1, per_page: 2).for_post(post_id)
+        where_first = CommentQuery.new.for_post(post).page(1, per_page: 2)
+        where_last = CommentQuery.new.page(1, per_page: 2).for_post(post)
 
         where_first.to_sql.should eq where_last.to_sql
       end

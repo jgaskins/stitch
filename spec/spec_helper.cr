@@ -104,6 +104,20 @@ struct PostQuery < Stitch::QueryBuilder(Post)
     insert(title: title, body: body, published: published)
   end
 
+  def create(templates : Enumerable(Template))
+    insert templates.map(&.to_named_tuple).to_a
+  end
+
+  record Template, title : String, body : String, published : Int64 = 0 do
+    def to_named_tuple
+      {
+        title:     title,
+        body:      body,
+        published: published,
+      }
+    end
+  end
+
   def create!(title : String, body : String, published : Int64 = 0_i64) : Bool
     insert!(title: title, body: body, published: published)
   end
@@ -176,12 +190,30 @@ end
 struct CommentQuery < Stitch::QueryBuilder(Comment)
   table "comments"
 
-  def create(post_id : Int64, body : String, author : String)
-    insert(post_id: post_id, body: body, author: author)
+  def create(post : Post, body : String, author : String)
+    insert(post_id: post.id, body: body, author: author)
   end
 
-  def for_post(post_id : Int64)
-    where(post_id: post_id)
+  def create(templates : Enumerable(Template))
+    insert templates.map(&.to_named_tuple).to_a
+  end
+
+  record Template, post : Post, body : String, author : String do
+    def to_named_tuple
+      {
+        post_id: post.id,
+        body:    body,
+        author:  author,
+      }
+    end
+  end
+
+  def for_post(post : Post)
+    where(post_id: post.id)
+  end
+
+  def for_posts(ids : Stitch::QueryBuilder::Subquery)
+    where(post_id: ids)
   end
 
   def by_author(author : String)

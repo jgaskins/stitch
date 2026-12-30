@@ -676,6 +676,9 @@ module Stitch
       if limit = @limit_clause
         str << " LIMIT ?"
         args << limit
+      elsif @offset_clause
+        # SQLite only allows OFFSET after a LIMIT. A negative one means no limit.
+        str << " LIMIT -1"
       end
 
       if offset = @offset_clause
