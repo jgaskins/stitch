@@ -44,7 +44,7 @@ describe "Stitch::QueryBuilder.from" do
 
   it "returns a tuple of models for each row" do
     post = PostQuery.new.create("Post", "post body")
-    comment = CommentQuery.new.create(post.id, "comment body", "Alice")
+    comment = CommentQuery.new.create(post, "comment body", "Alice")
 
     CommentWithPostQuery.new.to_a.should eq [{comment, post}]
     CommentWithPostQuery.new.first.should eq({comment, post})
@@ -54,8 +54,8 @@ describe "Stitch::QueryBuilder.from" do
   it "composes with other query methods" do
     a = PostQuery.new.create("a", "body")
     b = PostQuery.new.create("b", "body")
-    on_a = CommentQuery.new.create(a.id, "1", "Alice")
-    on_b = CommentQuery.new.create(b.id, "2", "Bob")
+    on_a = CommentQuery.new.create(a, "1", "Alice")
+    on_b = CommentQuery.new.create(b, "2", "Bob")
     query = CommentWithPostQuery.new
 
     query.by_author("Alice").to_a.should eq [{on_a, a}]
@@ -71,7 +71,7 @@ describe "Stitch::QueryBuilder.from" do
   it "can be used in a transaction" do
     Stitch.transaction do |txn|
       post = PostQuery[txn].create("Post", "body")
-      comment = CommentQuery[txn].create(post.id, "body", "Alice")
+      comment = CommentQuery[txn].create(post, "body", "Alice")
 
       CommentWithPostQuery[txn].to_a.should eq [{comment, post}]
     end
@@ -79,22 +79,22 @@ describe "Stitch::QueryBuilder.from" do
 
   it "supports joins without an alias" do
     post = PostQuery.new.create("Post", "body")
-    comment = CommentQuery.new.create(post.id, "body", "Alice")
+    comment = CommentQuery.new.create(post, "body", "Alice")
 
     UnaliasedJoinQuery.new.to_a.should eq [{comment, post}]
   end
 
   it "supports joins with positional arguments" do
     post = PostQuery.new.create("Post", "body")
-    comment = CommentQuery.new.create(post.id, "body", "Alice")
+    comment = CommentQuery.new.create(post, "body", "Alice")
 
     PositionalJoinQuery.new.to_a.should eq [{comment, post}]
   end
 
   it "supports returning the same model from different relations" do
     post = PostQuery.new.create("Post", "body")
-    first = CommentQuery.new.create(post.id, "1", "Alice")
-    second = CommentQuery.new.create(post.id, "2", "Bob")
+    first = CommentQuery.new.create(post, "1", "Alice")
+    second = CommentQuery.new.create(post, "2", "Bob")
 
     ConsecutiveCommentQuery.new.to_a.should eq [{first, second, post}]
   end
@@ -102,7 +102,7 @@ describe "Stitch::QueryBuilder.from" do
   it "supports returning a single model" do
     post = PostQuery.new.create("a", "body")
     PostQuery.new.create("b", "body")
-    CommentQuery.new.create(post.id, "body", "Alice")
+    CommentQuery.new.create(post, "body", "Alice")
 
     CommentedPostQuery.new.to_a.should eq [post]
   end

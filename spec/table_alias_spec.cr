@@ -64,7 +64,7 @@ describe "Stitch::QueryBuilder table aliases" do
   it "joins other tables" do
     post = AliasedPostQuery.new.create("a")
     AliasedPostQuery.new.create("b")
-    comment = CommentQuery.new.create(post.id, "Hi", "Alice")
+    comment = CommentQuery.new.create(post, "Hi", "Alice")
 
     AliasedPostQuery.new.with_comments_by("Alice").to_a.should eq [post]
     AliasedPostQuery.new.with_comments_by("Alice").any?.should be_true

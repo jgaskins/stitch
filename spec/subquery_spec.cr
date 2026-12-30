@@ -88,9 +88,9 @@ describe "Stitch::QueryBuilder subqueries" do
     a = PostQuery.new.create("a", "body", published: 1_i64)
     b = PostQuery.new.create("b", "body")
     c = PostQuery.new.create("c", "body")
-    CommentQuery.new.create(a.id, "1", "Alice")
-    CommentQuery.new.create(b.id, "2", "Alice")
-    CommentQuery.new.create(b.id, "3", "Bob")
+    CommentQuery.new.create(a, "1", "Alice")
+    CommentQuery.new.create(b, "2", "Alice")
+    CommentQuery.new.create(b, "3", "Bob")
   end
 
   it "renders a subquery on its own" do

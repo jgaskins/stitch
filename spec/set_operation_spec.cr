@@ -53,7 +53,7 @@ describe "Stitch::QueryBuilder set operations" do
   before_each do
     clear_tables
     posts = %w[a b c d].map { |title| PostQuery.new.create(title, "body") }
-    comments = posts.map { |post| CommentQuery.new.create(post.id, "on #{post.title}", "Alice") }
+    comments = posts.map { |post| CommentQuery.new.create(post, "on #{post.title}", "Alice") }
   end
 
   it "doesn't use subqueries when they aren't needed" do
