@@ -687,6 +687,34 @@ module Stitch
       end
     end
 
+    # Write the SQL for this query as one side of a set operation. SQLite doesn't
+    # allow either side to have its own ORDER BY, LIMIT, or OFFSET unless it's
+    # inside of a subquery.
+    protected def to_operand_sql(io, args : Array(Value), *, first : Bool) : Nil
+      unless @order_by_clause || @limit_clause || @offset_clause
+        return to_sql(io, args)
+      end
+
+      {% if T < Tuple %}
+        # When models have column names in common, `SELECT *` from a subquery
+        # renames the duplicates (`id` becomes `id:1`), but we need the original
+        # names to populate the models. Set operations get their column names from
+        # the first SELECT, so we start with one that has the right names and no
+        # rows. The GROUP BY keeps aggregate functions from returning a row.
+        if first
+          io << "SELECT "
+          select_columns io
+          io << " FROM " << sql_table_reference
+          @join_clause.each(&.to_sql(io))
+          io << " WHERE 0 GROUP BY NULL UNION ALL "
+        end
+      {% end %}
+
+      io << "SELECT * FROM ("
+      to_sql io, args
+      io << ')'
+    end
+
     private def connection(db)
       @transaction.try(&.connection) || db
     end
@@ -760,9 +788,9 @@ module Stitch
       private def render : {String, Array(Value)}
         args = [] of Value
         sql = String.build do |str|
-          @lhs.to_sql str, args
+          @lhs.to_operand_sql str, args, first: true
           str << ' ' << @combinator << ' '
-          @rhs.to_sql str, args
+          @rhs.to_operand_sql str, args, first: false
           if limit = @limit
             str << " LIMIT ?"
             args << limit
