@@ -1,5 +1,6 @@
 require "dotenv"
 require "./migration_runner"
+require "./schema_generator"
 
 USAGE = <<-TEXT
   Usage: stitch-migration COMMAND [NAME]
@@ -10,7 +11,8 @@ USAGE = <<-TEXT
     rollback [NAME]   Roll back the named migration (default: most recent)
     redo [NAME]       Roll back and rerun the named migration (default: most recent)
 
-  The database is specified by the DATABASE_URL environment variable.
+  The database is specified by the DATABASE_URL environment variable. After each
+  command except `g`, its structure is written to db/schema.sql.
   TEXT
 
 Dotenv.load?
@@ -51,6 +53,13 @@ begin
     when "run"      then name ? migrations.run(name) : migrations.run
     when "rollback" then migrations.rollback name
     when "redo"     then migrations.redo name
+    end
+
+    begin
+      Stitch::SchemaGenerator.new(db).save_schema
+    rescue ex : File::Error
+      # The migrations did run, and production servers often can't write here
+      STDERR.puts "Warning: could not save the schema: #{ex.message}"
     end
   end
 rescue ex : Stitch::Error | SQLite3::Exception

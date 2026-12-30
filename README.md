@@ -84,6 +84,18 @@ bin/stitch-migration rollback CreateUsers
 
 If you omit the name, the most recent migration is rolled back. To roll back a migration and immediately run it again, use `redo` instead of `rollback`.
 
+### The schema file
+
+After running or rolling back migrations, the structure of the database is written to `db/schema.sql`. Commit this file along with your migrations, so you can see how each one changes the database.
+
+You can also use it to set up a new database without running every migration, using the `sqlite3` command:
+
+```
+sqlite3 my_app.db < db/schema.sql
+```
+
+The file includes the names of the migrations that have been run, so only newer ones will run on that database. It doesn't include any other rows, so if your migrations insert data, you'll need to add it separately.
+
 ## Models
 
 Once our table is created, we can create a model to represent that data inside the application. To do that, we create a `class` or `struct` with the desired name (for example, we might choose `User` to represent a row in the `users` table):
