@@ -89,7 +89,7 @@ module Stitch
     protected property order_by_clause : OrderBy?
     protected property limit_clause : Int32? = nil
     protected property offset_clause : Int32? = nil
-    protected property transaction : ::DB::Transaction? = nil
+    protected property transaction : Transaction? = nil
 
     def first
       first? || raise UnexpectedEmptyResultSet.new("#{self} returned no results")
@@ -368,6 +368,10 @@ module Stitch
     end
 
     protected def with_transaction(transaction : DB::Transaction) : self
+      with_transaction Transaction.new(transaction)
+    end
+
+    protected def with_transaction(transaction : Transaction) : self
       new = dup
       new.transaction = transaction
       new
@@ -545,13 +549,26 @@ module Stitch
     end
 
     # :doc:
+    #
+    # Runs the block in a transaction. If this query is already in one, the block
+    # runs in a savepoint inside it. If the block raises, only its own changes are
+    # rolled back, unless the exception also reaches the outer transaction.
     protected def transaction(&)
-      Stitch.transaction do |txn|
-        old_txn = @transaction
-        @transaction = txn
-        yield txn
-      ensure
-        @transaction = old_txn
+      old_txn = @transaction
+      if old_txn && !old_txn.closed?
+        old_txn.savepoint do |txn|
+          @transaction = txn
+          yield txn
+        ensure
+          @transaction = old_txn
+        end
+      else
+        Stitch.transaction do |txn|
+          @transaction = txn
+          yield txn
+        ensure
+          @transaction = old_txn
+        end
       end
     end
 

@@ -3,6 +3,7 @@ require "db"
 require "./types"
 require "./query"
 require "./config"
+require "./transaction"
 require "./query_builder"
 require "./model"
 
@@ -15,12 +16,37 @@ module Stitch
   class UnexpectedEmptyResultSet < Error
   end
 
-  def self.transaction(& : DB::Transaction -> T) forall T
+  # Runs the block in a transaction on the write DB. It commits when the block
+  # ends, or rolls back if the block raises. Yields a `Stitch::Transaction`,
+  # which allows you to execute callbacks after the transaction is committed
+  # or rolled back.
+  def self.transaction(& : Transaction -> T) forall T
     result = uninitialized T
     completed = false
-    CONFIG.write_db.transaction do |txn|
-      result = yield txn
-      completed = true
+    transaction = nil
+
+    begin
+      CONFIG.write_db.using_connection do |connection|
+        txn = transaction = Transaction.new(connection.begin_transaction, run_hooks: true)
+        begin
+          result = yield txn
+          completed = true
+        rescue DB::Rollback
+          rollback txn
+        rescue ex
+          rollback txn
+          raise ex
+        ensure
+          # In `ensure` so that it also commits if the block uses `return` or `break`
+          commit txn
+        end
+      end
+    rescue ex
+      transaction.try &.run_hooks(error: ex)
+      raise ex
+    ensure
+      # Does nothing if they already ran in the `rescue`
+      transaction.try &.run_hooks
     end
 
     if completed
@@ -28,6 +54,23 @@ module Stitch
     else
       raise "Transaction block is incomplete - unexpected rollback?"
     end
+  end
+
+  private def self.commit(txn : Transaction) : Nil
+    txn.commit unless txn.closed?
+  rescue ex
+    # SQLite leaves the transaction open if it can't commit, for example because
+    # of a deferred foreign key
+    rollback txn
+    raise ex
+  end
+
+  private def self.rollback(txn : Transaction) : Nil
+    txn.rollback unless txn.closed?
+  rescue ex
+    # Some errors make SQLite roll back by itself, and then `ROLLBACK` fails
+    CONFIG.log.debug(exception: ex) { "Could not roll back transaction" }
+    txn.close
   end
 
   # :nodoc:

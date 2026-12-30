@@ -242,6 +242,23 @@ end
 group # This will be the deactivated one even if the transaction fails
 ```
 
+To run code only once the changes are permanent, such as enqueuing a background job, use `after_commit`. Use `after_rollback` to clean up if they're rolled back instead:
+
+```crystal
+Stitch.transaction do |txn|
+  avatar = AvatarQuery[txn].create(user: user, path: path)
+
+  txn.after_commit { GenerateThumbnails.enqueue(avatar.id) }
+  txn.after_rollback { File.delete?(path) }
+end
+```
+
+These hooks run after the transaction block has ended, so they can safely make queries or start other transactions. If a hook raises, the transaction stays committed (or rolled back), the other hooks still run, and `Stitch.transaction` raises the hook's exception. If the block itself raised, `Stitch.transaction` raises that exception and logs the hook's.
+
+Hooks added to a nested transaction (`txn.transaction { |nested| ... }`) wait for the outermost transaction to finish.
+
+Inside a query object, `transaction` is the current transaction or `nil`, so you can also add hooks from its methods with `transaction.try &.after_commit { ... }`.
+
 ### `Stitch::Query`
 
 The other way to create queries with Stitch is to create entire query objects. These are structs that represent a single SQL query:
