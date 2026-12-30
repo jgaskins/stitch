@@ -106,6 +106,40 @@ There are 3 things to note here:
 2. Since we specified `NOT NULL` on all of the columns in our migration, we can avoid making any of the properties `nil`-able. If any of your columns do not have `NOT NULL` constraints, you should allow them to be `nil` here or you will not be able to deserialize those rows.
 3. Our model only specifies properties using `getter` and not `property`. This makes the models immutable.
 
+### UUIDs
+
+Models and queries can use `UUID` values, which are stored as `TEXT`:
+
+```sql
+CREATE TABLE users (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL
+)
+```
+
+SQLite allows `NULL` in primary keys that aren't `INTEGER PRIMARY KEY`, so make sure to include `NOT NULL`. It also doesn't have a function to generate UUIDs, so generate them when you insert the row:
+
+```crystal
+struct User
+  include DB::Serializable
+
+  getter id : UUID
+  getter name : String
+end
+
+struct UserQuery < Stitch::QueryBuilder(User)
+  table "users"
+
+  def create(name : String) : User
+    insert id: UUID.v7, name: name
+  end
+end
+```
+
+`UUID.v7` is a good default for primary keys. The values start with a timestamp, so new rows go near the end of the index.
+
+UUIDs are written in the lowercase, hyphenated format, like `0193f5a0-abcd-7000-8000-00000000000a`. SQLite compares them as text, so if other code writes to the same column, it needs to use the same format for queries to find those rows.
+
 ## Queries
 
 Stitch supports 2 different concepts for queries:

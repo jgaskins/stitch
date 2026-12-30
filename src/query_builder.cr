@@ -385,7 +385,10 @@ module Stitch
           expression.to_s str
         end
       end
-      connection(CONFIG.read_db).scalar(sql, args: args).as(U)
+      connection(CONFIG.read_db).query(sql, args: args) do |rs|
+        raise DB::NoResultsError.new("no results") unless rs.move_next
+        rs.read(U)
+      end
     end
 
     def empty?
@@ -741,8 +744,8 @@ module Stitch
 
       @result_set : DB::ResultSet
 
-      def initialize(db : DB::Database | DB::Connection, query : String, args : Array)
-        @result_set = db.query(query, args: args)
+      def initialize(db : DB::Database | DB::Connection, query : String, @args : Array(Value))
+        @result_set = db.query(query, args: @args)
       end
 
       def next

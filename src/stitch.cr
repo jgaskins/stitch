@@ -1,5 +1,6 @@
 require "db"
 
+require "./ext/sqlite3"
 require "./types"
 require "./query"
 require "./config"
